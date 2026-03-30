@@ -1,0 +1,1876 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Boarddeck — 캔버스 프레젠테이션</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-deep: #12121a;
+      --bg-chrome: #1a1a2e;
+      --bg-elevated: #222238;
+      --border: #2d2d44;
+      --text: #e8e8ef;
+      --text-muted: #8b8ba3;
+      --accent: #3dd6c6;
+      --accent-dim: #2a9d8f;
+      --danger: #e85d75;
+      --canvas-bg: #e8eaed;
+      --grid: rgba(0,0,0,.08);
+      --focus-ring: 0 0 0 2px var(--bg-deep), 0 0 0 4px var(--accent);
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; font-family: Outfit, system-ui, sans-serif; background: var(--bg-deep); color: var(--text); }
+    button, input, select { font: inherit; color: inherit; }
+    button { cursor: pointer; border: 1px solid var(--border); background: var(--bg-elevated); border-radius: 6px; padding: 0.35rem 0.65rem; }
+    button:hover { border-color: var(--accent-dim); }
+    button.primary { background: var(--accent-dim); border-color: var(--accent); color: #0a0a0f; font-weight: 600; }
+    button.danger { border-color: var(--danger); color: var(--danger); }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+    .app { display: grid; grid-template-columns: 200px 1fr 260px; grid-template-rows: 48px 1fr; height: 100%; min-height: 420px; }
+    .topbar {
+      grid-column: 1 / -1; display: flex; align-items: center; gap: .5rem; padding: 0 .75rem;
+      background: var(--bg-chrome); border-bottom: 1px solid var(--border);
+    }
+    .topbar h1 { font-size: .85rem; font-weight: 600; margin: 0; letter-spacing: .02em; color: var(--text-muted); }
+    .topbar .sep { width: 1px; height: 22px; background: var(--border); margin: 0 .25rem; }
+    .topbar .grow { flex: 1; }
+    .mono { font-family: "JetBrains Mono", monospace; font-size: .75rem; }
+    .rail {
+      background: var(--bg-chrome); border-right: 1px solid var(--border); display: flex; flex-direction: column; min-width: 0;
+    }
+    .rail-h { font-size: .65rem; text-transform: uppercase; letter-spacing: .12em; color: var(--text-muted); padding: .5rem .65rem; }
+    .filmstrip { flex: 1; overflow: auto; padding: .35rem; gap: .35rem; display: flex; flex-direction: column; }
+    .thumb {
+      position: relative; border: 2px solid transparent; border-radius: 8px; overflow: hidden; background: var(--bg-elevated);
+      aspect-ratio: 16/9; cursor: grab; flex-shrink: 0;
+    }
+    .thumb.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent-dim); }
+    .thumb.dragging { opacity: .6; }
+    .thumb canvas, .thumb .t-preview { width: 100%; height: 100%; display: block; pointer-events: none; }
+    .minimap-wrap { height: 120px; border-top: 1px solid var(--border); padding: .4rem; flex-shrink: 0; }
+    .minimap { width: 100%; height: 88px; background: #0f0f18; border-radius: 6px; border: 1px solid var(--border); position: relative; overflow: hidden; }
+    .minimap-viewport { position: absolute; border: 1px solid var(--accent); background: rgba(61,214,198,.12); pointer-events: none; }
+    .viewport {
+      position: relative; overflow: hidden; background: var(--canvas-bg); outline: none;
+      background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+      background-size: 24px 24px;
+    }
+    .viewport:focus-visible { box-shadow: inset 0 0 0 2px var(--accent-dim); }
+    .world { position: absolute; transform-origin: 0 0; will-change: transform; }
+    .slide-frame {
+      position: absolute; background: #fff; box-shadow: 0 8px 32px rgba(0,0,0,.12), 0 0 0 1px rgba(0,0,0,.06);
+      border-radius: 4px; overflow: visible;
+    }
+    .slide-frame.selected-board { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .slide-inner { position: relative; width: 100%; height: 100%; overflow: hidden; border-radius: 4px; }
+    .el { position: absolute; box-sizing: border-box; }
+    .el.text-el {
+      min-width: 40px; min-height: 24px; padding: 4px 8px; cursor: default; word-break: break-word; white-space: pre-wrap;
+      font-family: "Source Serif 4", Georgia, serif; color: #1a1a24;
+    }
+    .el.text-el.role-title { font-size: 2.1rem; font-weight: 600; line-height: 1.15; }
+    .el.text-el.role-subtitle { font-size: 1.35rem; font-weight: 500; opacity: .9; }
+    .el.text-el.role-body { font-size: 1rem; line-height: 1.45; }
+    .el.text-el.editing { outline: none; cursor: text; background: rgba(61,214,198,.08); }
+    .el.img-el { background: #f0f0f3; min-width: 24px; min-height: 24px; }
+    .el.img-el img { width: 100%; height: 100%; object-fit: fill; display: block; pointer-events: none; user-select: none; }
+    .el.img-el.broken::after {
+      content: "이미지를 불러올 수 없음"; display: flex; align-items: center; justify-content: center; font-size: 12px; color: #666;
+      position: absolute; inset: 0; background: #e0e0e6;
+    }
+    .el.selected { box-shadow: 0 0 0 2px var(--accent); }
+    .resize-h { position: absolute; width: 10px; height: 10px; background: #fff; border: 2px solid var(--accent); border-radius: 2px; z-index: 5; }
+    .resize-h.nw { top: -5px; left: -5px; cursor: nwse-resize; }
+    .resize-h.ne { top: -5px; right: -5px; cursor: nesw-resize; }
+    .resize-h.sw { bottom: -5px; left: -5px; cursor: nesw-resize; }
+    .resize-h.se { bottom: -5px; right: -5px; cursor: nwse-resize; }
+    .resize-h.n { top: -5px; left: 50%; transform: translateX(-50%); cursor: ns-resize; width: 14px; }
+    .resize-h.s { bottom: -5px; left: 50%; transform: translateX(-50%); cursor: ns-resize; width: 14px; }
+    .resize-h.w { left: -5px; top: 50%; transform: translateY(-50%); cursor: ew-resize; height: 14px; }
+    .resize-h.e { right: -5px; top: 50%; transform: translateY(-50%); cursor: ew-resize; height: 14px; }
+    .inspector { background: var(--bg-chrome); border-left: 1px solid var(--border); display: flex; flex-direction: column; overflow: auto; min-width: 0; }
+    .panel { padding: .65rem; border-bottom: 1px solid var(--border); }
+    .panel h2 { font-size: .72rem; margin: 0 0 .5rem; text-transform: uppercase; letter-spacing: .1em; color: var(--text-muted); font-weight: 600; }
+    .row { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; margin-bottom: .35rem; }
+    .row:last-child { margin-bottom: 0; }
+    label.chk { display: flex; align-items: center; gap: .35rem; font-size: .8rem; color: var(--text-muted); cursor: pointer; }
+    input[type="text"], input[type="number"], textarea, select {
+      width: 100%; padding: .4rem .5rem; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-deep); color: var(--text);
+    }
+    textarea { min-height: 72px; resize: vertical; }
+    .toast {
+      position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); z-index: 2000;
+      background: var(--bg-elevated); border: 1px solid var(--border); padding: .5rem 1rem; border-radius: 8px; font-size: .85rem;
+      box-shadow: 0 8px 24px rgba(0,0,0,.35); max-width: 90vw;
+    }
+    .modal-overlay {
+      position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 3000; display: flex; align-items: center; justify-content: center; padding: 1rem;
+    }
+    .modal { background: var(--bg-chrome); border: 1px solid var(--border); border-radius: 12px; max-width: 480px; width: 100%; max-height: 90vh; overflow: auto; padding: 1rem; }
+    .modal h3 { margin: 0 0 .75rem; font-size: 1.1rem; }
+    .present-root {
+      position: fixed; inset: 0; z-index: 4000; background: #0a0a0f; display: none; flex-direction: column; align-items: center; justify-content: center;
+    }
+    .present-root.on { display: flex; }
+    .present-stage { width: min(96vw, 160vh * 16/9); aspect-ratio: 16/9; background: #fff; box-shadow: 0 0 0 1px #333; position: relative; overflow: hidden; }
+    .present-hud { position: absolute; bottom: 1rem; left: 50%; transform: translateX(-50%); color: #888; font-size: .85rem; font-family: "JetBrains Mono", monospace; }
+    .help-overlay { position: fixed; inset: 0; z-index: 3500; background: rgba(10,10,18,.92); display: none; padding: 2rem; overflow: auto; }
+    .help-overlay.on { display: block; }
+    .help-overlay table { width: 100%; max-width: 560px; border-collapse: collapse; font-size: .88rem; margin-top: 1rem; }
+    .help-overlay td { padding: .4rem .5rem; border-bottom: 1px solid var(--border); }
+    .help-overlay kbd { background: var(--bg-elevated); padding: .15rem .4rem; border-radius: 4px; border: 1px solid var(--border); font-family: "JetBrains Mono", monospace; font-size: .78rem; }
+    .ghost-layer { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
+    .ghost-box { position: absolute; border: 2px dashed var(--accent-dim); background: rgba(61,214,198,.12); border-radius: 4px; }
+    #file-io { display: none; }
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0;
+    }
+    #btn-inspector-drawer, .toolbar-align-compact { display: none; }
+    .panel-drawer-backdrop {
+      display: none; position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 850; top: 48px;
+    }
+    .panel-drawer-backdrop.on { display: block; }
+    .present-controls {
+      position: absolute; bottom: 2.5rem; left: 50%; transform: translateX(-50%);
+      display: flex; gap: .75rem; z-index: 10; align-items: center;
+    }
+    .present-controls button {
+      min-width: 44px; min-height: 44px; font-size: 1.1rem; font-weight: 600;
+      border-radius: 8px; background: var(--bg-elevated); color: var(--text); border: 1px solid var(--border);
+    }
+    .present-controls button:focus-visible { box-shadow: var(--focus-ring); outline: none; }
+    .present-controls button:disabled { opacity: .35; cursor: not-allowed; }
+    .print-deck-host { position: fixed; left: -200vw; top: 0; width: 1px; height: 1px; overflow: hidden; pointer-events: none; }
+    @media print {
+      body * { visibility: hidden !important; }
+      .print-deck-host, .print-deck-host * { visibility: visible !important; }
+      .print-deck-host {
+        position: static !important; left: auto !important; width: 100% !important; height: auto !important;
+        overflow: visible !important; pointer-events: auto !important;
+      }
+      .print-slide-page {
+        page-break-after: always; break-after: page;
+        width: 100%; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+        box-sizing: border-box; padding: 8mm;
+      }
+      .print-slide-page:last-of-type { page-break-after: auto; break-after: auto; }
+      .print-slide-inner {
+        width: 960px; height: 540px; background: #fff; position: relative;
+        box-shadow: 0 0 0 1px #ccc; border-radius: 4px; overflow: hidden;
+      }
+    }
+    @media (max-width: 1024px) {
+      .app { grid-template-columns: 160px 1fr; }
+      .inspector {
+        display: flex; position: fixed; top: 48px; right: 0; bottom: 0; width: min(280px, 92vw);
+        z-index: 900; transform: translateX(100%); transition: transform .2s ease; box-shadow: -12px 0 32px rgba(0,0,0,.35);
+        border-left: 1px solid var(--border);
+      }
+      .inspector.drawer-open { transform: translateX(0); }
+      #btn-inspector-drawer { display: inline-flex !important; align-items: center; }
+      .toolbar-align-compact { display: inline-flex !important; flex-wrap: wrap; align-items: center; gap: .2rem; max-width: 42vw; }
+      .toolbar-align-compact button { padding: 0.25rem 0.4rem; font-size: .7rem; }
+    }
+    @media (max-width: 720px) {
+      .app { grid-template-columns: 1fr; grid-template-rows: 48px auto 1fr; }
+      .rail { grid-row: 2; flex-direction: row; max-height: 120px; border-right: none; border-bottom: 1px solid var(--border); }
+      .filmstrip { flex-direction: row; overflow-x: auto; overflow-y: hidden; flex: 1; }
+      .thumb { width: 140px; flex-shrink: 0; }
+      .minimap-wrap { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app" id="app">
+    <header class="topbar">
+      <h1>Boarddeck</h1>
+      <span class="sep"></span>
+      <button type="button" id="btn-undo" title="Undo (Ctrl+Z)">실행 취소</button>
+      <button type="button" id="btn-redo" title="Redo (Ctrl+Y)">다시 실행</button>
+      <span class="sep"></span>
+      <button type="button" id="btn-focus" title="선택 슬라이드로 포커스">포커스</button>
+      <span class="toolbar-align-compact" aria-label="빠른 정렬 (태블릿)">
+        <button type="button" data-align="left" title="좌 정렬">좌</button>
+        <button type="button" data-align="hcenter" title="수평 중앙">중</button>
+        <button type="button" data-align="right" title="우 정렬">우</button>
+        <button type="button" data-align="top" title="상단">상</button>
+        <button type="button" data-align="vcenter" title="수직 중앙">중V</button>
+        <button type="button" data-align="bottom" title="하단">하</button>
+      </span>
+      <button type="button" id="btn-inspector-drawer" aria-expanded="false" aria-controls="inspector" title="패널 열기">☰ 패널</button>
+      <span class="grow"></span>
+      <span class="mono" id="zoom-label">100%</span>
+      <span class="sep"></span>
+      <button type="button" class="primary" id="btn-present">발표</button>
+      <button type="button" id="btn-export">JSON 저장</button>
+      <button type="button" id="btn-import">JSON 불러오기</button>
+      <button type="button" id="btn-print" title="인쇄 또는 PDF 저장">인쇄/PDF</button>
+      <button type="button" id="btn-export-self-html" title="단일 HTML(데이터 포함)">읽기전용 HTML</button>
+      <button type="button" id="btn-help" title="단축키 (?)" aria-label="단축키 도움말">?</button>
+    </header>
+    <aside class="rail" aria-label="슬라이드 필름스트립">
+      <div class="rail-h">슬라이드</div>
+      <div class="filmstrip" id="filmstrip"></div>
+      <div class="minimap-wrap">
+        <div class="rail-h">미니맵</div>
+        <div class="minimap" id="minimap" role="img" aria-label="캔버스 미니맵"></div>
+      </div>
+    </aside>
+    <main class="viewport" id="viewport" tabindex="0" aria-label="무한 캔버스 편집 영역">
+      <div class="world" id="world"></div>
+    </main>
+    <div class="panel-drawer-backdrop" id="panel-drawer-backdrop" aria-hidden="true"></div>
+    <aside class="inspector" id="inspector" aria-label="도구 및 속성">
+      <div class="panel">
+        <h2>캔버스</h2>
+        <div class="row">
+          <label class="chk"><input type="checkbox" id="opt-snap" checked /> 격자 스냅</label>
+        </div>
+        <div class="row">
+          <button type="button" id="btn-new-slide">새 슬라이드</button>
+          <button type="button" id="btn-dup-slide">복제</button>
+          <button type="button" class="danger" id="btn-del-slide">삭제</button>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>요소</h2>
+        <div class="row">
+          <button type="button" id="btn-add-text">텍스트</button>
+          <button type="button" id="btn-add-image">이미지</button>
+          <input type="file" id="img-file" accept="image/*" hidden />
+        </div>
+        <div class="row" id="text-style-row" style="display:none">
+          <select id="sel-role" aria-label="텍스트 역할">
+            <option value="title">제목</option>
+            <option value="subtitle">부제</option>
+            <option value="body">본문</option>
+          </select>
+          <select id="sel-align" aria-label="텍스트 정렬">
+            <option value="left">왼쪽</option>
+            <option value="center">가운데</option>
+            <option value="right">오른쪽</option>
+          </select>
+        </div>
+        <div class="row" id="img-opt-row" style="display:none">
+          <label class="chk"><input type="checkbox" id="opt-aspect" checked /> 비율 고정</label>
+        </div>
+        <div class="row" id="layer-row" style="display:none">
+          <button type="button" id="btn-back">뒤로</button>
+          <button type="button" id="btn-front">앞으로</button>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>정렬 / 분배</h2>
+        <div class="row">
+          <button type="button" data-align="left">좌</button>
+          <button type="button" data-align="hcenter">수평 중앙</button>
+          <button type="button" data-align="right">우</button>
+          <button type="button" data-align="top">상</button>
+          <button type="button" data-align="vcenter">수직 중앙</button>
+          <button type="button" data-align="bottom">하</button>
+        </div>
+        <div class="row">
+          <button type="button" data-dist="h">수평 간격</button>
+          <button type="button" data-dist="v">수직 간격</button>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>AI (시뮬)</h2>
+        <div class="row">
+          <button type="button" id="btn-ai-text">텍스트 생성</button>
+          <button type="button" id="btn-ai-layout">레이아웃 추천</button>
+        </div>
+      </div>
+    </aside>
+  </div>
+  <div class="present-root" id="present-root" aria-hidden="true">
+    <div class="present-stage" id="present-stage"></div>
+    <div class="present-controls" role="group" aria-label="슬라이드 진행">
+      <button type="button" id="present-prev" aria-label="이전 슬라이드">이전</button>
+      <button type="button" id="present-next" aria-label="다음 슬라이드">다음</button>
+    </div>
+    <div class="present-hud" id="present-hud"></div>
+  </div>
+  <div class="help-overlay" id="help-overlay" role="dialog" aria-modal="true" aria-labelledby="help-title">
+    <h2 id="help-title" style="margin:0;font-size:1.2rem">단축키</h2>
+    <button type="button" id="help-close" style="position:fixed;top:1rem;right:1rem">닫기</button>
+    <table>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd></td><td>실행 취소</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>Y</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd></td><td>다시 실행</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>N</kbd></td><td>새 슬라이드(템플릿 선택)</td></tr>
+      <tr><td><kbd>Delete</kbd> / <kbd>Backspace</kbd></td><td>선택 요소 또는 슬라이드 삭제</td></tr>
+      <tr><td><kbd>방향키</kbd></td><td>선택 요소 미세 이동 (Shift: 8px)</td></tr>
+      <tr><td>스페이스 + 드래그</td><td>캔버스 팬</td></tr>
+      <tr><td>휠</td><td>줌 (캔버스)</td></tr>
+      <tr><td><kbd>+</kbd> / <kbd>-</kbd></td><td>줌</td></tr>
+      <tr><td><kbd>F</kbd></td><td>발표 모드</td></tr>
+      <tr><td>발표 중 <kbd>→</kbd><kbd>Space</kbd></td><td>다음</td></tr>
+      <tr><td>발표 중 <kbd>←</kbd></td><td>이전</td></tr>
+      <tr><td><kbd>Esc</kbd></td><td>발표 종료 / 도움말 닫기</td></tr>
+      <tr><td><kbd>?</kbd></td><td>도움말</td></tr>
+      <tr><td><kbd>Shift</kbd>+클릭</td><td>다중 선택</td></tr>
+    </table>
+  </div>
+  <input type="file" id="file-io" accept="application/json" />
+  <div id="toast-host"></div>
+  <div id="announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+  <script>
+(function () {
+  'use strict';
+  const SLIDE_W = 960, SLIDE_H = 540, GRID = 8, HIST_MAX = 60;
+  const uid = () => 'id_' + Math.random().toString(36).slice(2, 11) + Date.now().toString(36);
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+
+  function deepClone(o) { return JSON.parse(JSON.stringify(o)); }
+
+  function toast(msg) {
+    const t = document.createElement('div');
+    t.className = 'toast';
+    t.textContent = msg;
+    $('#toast-host').appendChild(t);
+    setTimeout(() => { t.remove(); }, 2800);
+  }
+
+  function announce(msg) {
+    const el = $('#announcer');
+    if (!el) return;
+    el.textContent = '';
+    requestAnimationFrame(() => { el.textContent = msg; });
+  }
+
+  function isNarrowLayout() {
+    return window.matchMedia('(max-width: 1024px)').matches;
+  }
+
+  function setInspectorDrawer(open) {
+    const ins = $('#inspector');
+    const bd = $('#panel-drawer-backdrop');
+    const btn = $('#btn-inspector-drawer');
+    if (!ins || !bd) return;
+    if (open) {
+      ins.classList.add('drawer-open');
+      bd.classList.add('on');
+      bd.setAttribute('aria-hidden', 'false');
+      if (btn) btn.setAttribute('aria-expanded', 'true');
+    } else {
+      ins.classList.remove('drawer-open');
+      bd.classList.remove('on');
+      bd.setAttribute('aria-hidden', 'true');
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+    }
+  }
+
+  function snapVal(v) {
+    if (!state.snap) return v;
+    return Math.round(v / GRID) * GRID;
+  }
+
+  let state = {
+    slides: [],
+    activeSlideId: null,
+    selectedIds: [],
+    view: { x: 80, y: 60, z: 0.55 },
+    snap: true,
+    history: { past: [], future: [] },
+    spacePan: false,
+    panning: null,
+    resizing: null,
+    draggingEl: null,
+    draggingSlide: null,
+    filmstripDrag: null,
+    editingTextId: null,
+    aiLayoutGhost: null,
+    histPushed: false
+  };
+
+  function slideById(id) { return state.slides.find(s => s.id === id); }
+  function activeSlide() { return slideById(state.activeSlideId); }
+
+  function snapshot() {
+    return deepClone({
+      slides: state.slides,
+      activeSlideId: state.activeSlideId,
+      selectedIds: state.selectedIds,
+      view: state.view
+    });
+  }
+
+  function applySnapshot(s) {
+    state.slides = s.slides;
+    state.activeSlideId = s.activeSlideId;
+    state.selectedIds = s.selectedIds || [];
+    state.view = s.view;
+    state.selectedIds = state.selectedIds.filter(id => {
+      const sl = activeSlide();
+      return sl && sl.elements.some(e => e.id === id);
+    });
+    if (!slideById(state.activeSlideId) && state.slides[0]) state.activeSlideId = state.slides[0].id;
+    renderAll();
+  }
+
+  function pushHistory() {
+    const snap = snapshot();
+    state.history.past.push(snap);
+    if (state.history.past.length > HIST_MAX) state.history.past.shift();
+    state.history.future = [];
+    updateUndoUi();
+  }
+
+  function undo() {
+    if (!state.history.past.length) return;
+    const cur = snapshot();
+    const prev = state.history.past.pop();
+    state.history.future.push(cur);
+    applySnapshot(prev);
+    updateUndoUi();
+  }
+
+  function redo() {
+    if (!state.history.future.length) return;
+    const cur = snapshot();
+    const next = state.history.future.pop();
+    state.history.past.push(cur);
+    applySnapshot(next);
+    updateUndoUi();
+  }
+
+  function updateUndoUi() {
+    $('#btn-undo').disabled = !state.history.past.length;
+    $('#btn-redo').disabled = !state.history.future.length;
+  }
+
+  function newSlide(ox, oy) {
+    const id = uid();
+    const n = state.slides.length;
+    const x = ox != null ? ox : 40 + (n % 4) * (SLIDE_W + 80);
+    const y = oy != null ? oy : 40 + Math.floor(n / 4) * (SLIDE_H + 80);
+    return {
+      id, x: snapVal(x), y: snapVal(y), w: SLIDE_W, h: SLIDE_H,
+      elements: []
+    };
+  }
+
+  function initData() {
+    const a = newSlide(40, 40);
+    a.elements.push({
+      id: uid(), type: 'text', x: 48, y: 48, w: 800, h: 72, z: 1,
+      text: '첫 슬라이드 제목', role: 'title', align: 'left'
+    });
+    const b = newSlide(SLIDE_W + 120, 40);
+    b.elements.push({
+      id: uid(), type: 'text', x: 48, y: 48, w: 600, h: 56, z: 1,
+      text: '요점 정리', role: 'subtitle', align: 'left'
+    });
+    b.elements.push({
+      id: uid(), type: 'text', x: 48, y: 120, w: 860, h: 200, z: 1,
+      text: '• 항목 하나\n• 항목 둘\n• 항목 셋', role: 'body', align: 'left'
+    });
+    state.slides = [a, b];
+    state.activeSlideId = a.id;
+    state.selectedIds = [];
+    state.history = { past: [], future: [] };
+    updateUndoUi();
+  }
+
+  const viewport = $('#viewport');
+  const world = $('#world');
+
+  function worldMatrix() {
+    return `translate(${state.view.x}px,${state.view.y}px) scale(${state.view.z})`;
+  }
+
+  function boundsOfSlides() {
+    if (!state.slides.length) return { minX: 0, minY: 0, maxX: 800, maxY: 600 };
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const s of state.slides) {
+      minX = Math.min(minX, s.x);
+      minY = Math.min(minY, s.y);
+      maxX = Math.max(maxX, s.x + s.w);
+      maxY = Math.max(maxY, s.y + s.h);
+    }
+    return { minX, minY, maxX, maxY };
+  }
+
+  function renderWorld() {
+    world.style.transform = worldMatrix();
+    world.innerHTML = '';
+    const sortedSlides = [...state.slides];
+    for (const slide of sortedSlides) {
+      const fr = document.createElement('div');
+      fr.className = 'slide-frame' + (slide.id === state.activeSlideId ? ' selected-board' : '');
+      fr.style.left = slide.x + 'px';
+      fr.style.top = slide.y + 'px';
+      fr.style.width = slide.w + 'px';
+      fr.style.height = slide.h + 'px';
+      fr.dataset.slideId = slide.id;
+      const inner = document.createElement('div');
+      inner.className = 'slide-inner';
+      inner.dataset.slideId = slide.id;
+      const els = [...slide.elements].sort((a, b) => (a.z || 0) - (b.z || 0));
+      for (const el of els) {
+        const node = renderElement(slide, el);
+        inner.appendChild(node);
+      }
+      if (state.aiLayoutGhost && state.aiLayoutGhost.slideId === slide.id) {
+        const gl = document.createElement('div');
+        gl.className = 'ghost-layer';
+        for (const g of state.aiLayoutGhost.boxes) {
+          const b = document.createElement('div');
+          b.className = 'ghost-box';
+          b.style.left = g.x + 'px'; b.style.top = g.y + 'px';
+          b.style.width = g.w + 'px'; b.style.height = g.h + 'px';
+          gl.appendChild(b);
+        }
+        inner.appendChild(gl);
+      }
+      fr.appendChild(inner);
+      world.appendChild(fr);
+    }
+    bindWorldEvents();
+    $('#zoom-label').textContent = Math.round(state.view.z * 100) + '%';
+    renderMinimap();
+    renderFilmstrip();
+    updateInspector();
+  }
+
+  function renderElement(slide, el) {
+    const wrap = document.createElement('div');
+    wrap.className = 'el';
+    wrap.dataset.elId = el.id;
+    wrap.style.left = el.x + 'px';
+    wrap.style.top = el.y + 'px';
+    wrap.style.width = el.w + 'px';
+    wrap.style.height = el.h + 'px';
+    wrap.style.zIndex = String(el.z || 1);
+    const sel = state.selectedIds.includes(el.id) && slide.id === state.activeSlideId;
+    if (el.type === 'text') {
+      wrap.classList.add('text-el', 'role-' + (el.role || 'body'));
+      wrap.style.textAlign = el.align || 'left';
+      if (state.editingTextId === el.id) {
+        wrap.contentEditable = 'true';
+        wrap.classList.add('editing');
+        wrap.textContent = el.text || '';
+      } else {
+        wrap.textContent = el.text || '텍스트';
+      }
+      if (sel) {
+        wrap.classList.add('selected');
+        ['nw','ne','sw','se','n','s','e','w'].forEach(k => {
+          const h = document.createElement('div');
+          h.className = 'resize-h ' + k;
+          h.dataset.handle = k;
+          wrap.appendChild(h);
+        });
+      }
+    } else if (el.type === 'image') {
+      wrap.classList.add('img-el');
+      if (el.uploading) {
+        wrap.style.display = 'flex';
+        wrap.style.alignItems = 'center';
+        wrap.style.justifyContent = 'center';
+        wrap.style.fontSize = '13px';
+        wrap.style.color = '#555';
+        wrap.textContent = '업로드 ' + (el.progress != null ? el.progress + '%' : '…');
+      } else if (el.src) {
+        const img = document.createElement('img');
+        img.src = el.src;
+        img.alt = '';
+        img.onerror = () => { wrap.classList.add('broken'); };
+        wrap.appendChild(img);
+      } else wrap.classList.add('broken');
+      if (sel) {
+        wrap.classList.add('selected');
+        ['nw','ne','sw','se','n','s','e','w'].forEach(k => {
+          const h = document.createElement('div');
+          h.className = 'resize-h ' + k;
+          h.dataset.handle = k;
+          wrap.appendChild(h);
+        });
+      }
+    }
+    return wrap;
+  }
+
+  function renderFilmstrip() {
+    const fs = $('#filmstrip');
+    fs.innerHTML = '';
+    state.slides.forEach((slide, idx) => {
+      const th = document.createElement('div');
+      th.className = 'thumb' + (slide.id === state.activeSlideId ? ' active' : '');
+      th.draggable = true;
+      th.dataset.slideId = slide.id;
+      th.dataset.index = String(idx);
+      const c = document.createElement('canvas');
+      c.width = 160; c.height = 90;
+      drawThumb(c, slide);
+      th.appendChild(c);
+      const lab = document.createElement('div');
+      lab.style.cssText = 'position:absolute;bottom:2px;right:4px;font-size:10px;color:#fff;text-shadow:0 1px 2px #000;font-family:JetBrains Mono,monospace';
+      lab.textContent = String(idx + 1);
+      th.appendChild(lab);
+      th.addEventListener('click', (e) => {
+        e.stopPropagation();
+        state.activeSlideId = slide.id;
+        if (!e.shiftKey) state.selectedIds = [];
+        renderAll();
+      });
+      th.addEventListener('dragstart', (e) => {
+        state.filmstripDrag = { id: slide.id };
+        th.classList.add('dragging');
+        e.dataTransfer.effectAllowed = 'move';
+      });
+      th.addEventListener('dragend', () => th.classList.remove('dragging'));
+      th.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; });
+      th.addEventListener('drop', (e) => {
+        e.preventDefault();
+        const from = state.filmstripDrag;
+        if (!from || from.id === slide.id) return;
+        pushHistory();
+        const arr = state.slides;
+        const fromIdx = arr.findIndex(s => s.id === from.id);
+        let toIdx = arr.findIndex(s => s.id === slide.id);
+        if (fromIdx < 0 || toIdx < 0) return;
+        const [moved] = arr.splice(fromIdx, 1);
+        if (fromIdx < toIdx) toIdx -= 1;
+        arr.splice(toIdx, 0, moved);
+        state.filmstripDrag = null;
+        renderAll();
+      });
+      fs.appendChild(th);
+    });
+  }
+
+  function drawThumb(canvas, slide) {
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, 160, 90);
+    const sx = 160 / SLIDE_W, sy = 90 / SLIDE_H;
+    for (const el of [...slide.elements].sort((a, b) => (a.z || 0) - (b.z || 0))) {
+      if (el.type === 'text') {
+        ctx.fillStyle = '#1a1a24';
+        const fs = el.role === 'title' ? 10 : el.role === 'subtitle' ? 8 : 7;
+        ctx.font = '600 ' + fs + 'px "Source Serif 4",serif';
+        const lines = (el.text || '').split('\n').slice(0, 4);
+        let y = el.y * sy + fs;
+        lines.forEach(line => {
+          ctx.fillText(line.slice(0, 40), el.x * sx + 2, y);
+          y += fs + 2;
+        });
+      } else if (el.type === 'image' && el.src) {
+        const im = new Image();
+        im.onload = () => {
+          try {
+            ctx.drawImage(im, el.x * sx, el.y * sy, el.w * sx, el.h * sy);
+          } catch (_) {}
+        };
+        im.src = el.src;
+      }
+    }
+  }
+
+  function renderMinimap() {
+    const mm = $('#minimap');
+    mm.innerHTML = '';
+    const b = boundsOfSlides();
+    const pad = 40;
+    const bw = b.maxX - b.minX + pad * 2, bh = b.maxY - b.minY + pad * 2;
+    const mw = mm.clientWidth, mh = mm.clientHeight;
+    const sc = Math.min(mw / bw, mh / bh, 1);
+    const ox = (mw - bw * sc) / 2, oy = (mh - bh * sc) / 2;
+    for (const s of state.slides) {
+      const d = document.createElement('div');
+      d.style.cssText = `position:absolute;left:${ox + (s.x - b.minX + pad) * sc}px;top:${oy + (s.y - b.minY + pad) * sc}px;width:${Math.max(2, s.w * sc)}px;height:${Math.max(2, s.h * sc)}px;background:${s.id === state.activeSlideId ? 'rgba(61,214,198,.5)' : 'rgba(200,200,220,.25)'};border-radius:2px`;
+      mm.appendChild(d);
+    }
+    const vr = viewport.getBoundingClientRect();
+    const vx = (-state.view.x) / state.view.z, vy = (-state.view.y) / state.view.z;
+    const vw = vr.width / state.view.z, vh = vr.height / state.view.z;
+    const vp = document.createElement('div');
+    vp.className = 'minimap-viewport';
+    vp.style.left = (ox + (vx - b.minX + pad) * sc) + 'px';
+    vp.style.top = (oy + (vy - b.minY + pad) * sc) + 'px';
+    vp.style.width = Math.max(4, vw * sc) + 'px';
+    vp.style.height = Math.max(4, vh * sc) + 'px';
+    mm.appendChild(vp);
+    mm.onclick = (e) => {
+      const r = mm.getBoundingClientRect();
+      const mx = e.clientX - r.left, my = e.clientY - r.top;
+      const wx = (mx - ox) / sc + b.minX - pad;
+      const wy = (my - oy) / sc + b.minY - pad;
+      state.view.x = vr.width / 2 - wx * state.view.z;
+      state.view.y = vr.height / 2 - wy * state.view.z;
+      renderAll();
+      announce('캔버스 뷰가 미니맵 위치로 이동했습니다.');
+    };
+  }
+
+  function renderAll() {
+    renderWorld();
+  }
+
+  function bindWorldEvents() {
+    $$('.slide-inner', world).forEach(inner => {
+      inner.addEventListener('mousedown', onSlideBgMouseDown);
+      inner.addEventListener('dragover', onSlideDragOver);
+      inner.addEventListener('drop', onSlideDrop);
+    });
+    $$('.el', world).forEach(eln => {
+      eln.addEventListener('mousedown', onElMouseDown);
+      if (eln.classList.contains('text-el') && !eln.isContentEditable)
+        eln.addEventListener('dblclick', onTextDblClick);
+      $$('.resize-h', eln).forEach(h => h.addEventListener('mousedown', onResizeMouseDown));
+    });
+  }
+
+  function onSlideBgMouseDown(e) {
+    if (e.target !== e.currentTarget) return;
+    const sid = e.currentTarget.dataset.slideId;
+    state.activeSlideId = sid;
+    if (!e.shiftKey) state.selectedIds = [];
+    state.histPushed = false;
+    state.draggingSlide = {
+      id: sid,
+      sx: e.clientX, sy: e.clientY,
+      ox: slideById(sid).x, oy: slideById(sid).y
+    };
+    e.preventDefault();
+    renderAll();
+  }
+
+  function onSlideDragOver(e) {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  }
+
+  function onSlideDrop(e) {
+    e.preventDefault();
+    const sid = e.currentTarget.dataset.slideId;
+    const slide = slideById(sid);
+    if (!slide) return;
+    const files = e.dataTransfer.files;
+    if (files && files.length) {
+      state.activeSlideId = sid;
+      for (let i = 0; i < files.length; i++) {
+        if (files[i].type.startsWith('image/')) addImageFile(slide, files[i], e);
+      }
+      return;
+    }
+  }
+
+  function onTextDblClick(e) {
+    const id = e.currentTarget.dataset.elId;
+    const sl = activeSlide();
+    const el = sl.elements.find(x => x.id === id);
+    if (!el || el.type !== 'text') return;
+    state.editingTextId = id;
+    e.stopPropagation();
+    renderAll();
+    requestAnimationFrame(() => {
+      const node = $(`.el[data-el-id="${id}"]`, world);
+      if (node) {
+        node.focus();
+        const r = document.createRange();
+        r.selectNodeContents(node);
+        r.collapse(false);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(r);
+      }
+    });
+  }
+
+  function commitTextEdit() {
+    if (!state.editingTextId) return;
+    const sl = activeSlide();
+    if (!sl) { state.editingTextId = null; return; }
+    const el = sl.elements.find(x => x.id === state.editingTextId);
+    const node = $(`.el[data-el-id="${state.editingTextId}"]`, world);
+    if (el && node) {
+      pushHistory();
+      el.text = node.innerText.replace(/\r\n/g, '\n');
+    }
+    state.editingTextId = null;
+    renderAll();
+  }
+
+  function onElMouseDown(e) {
+    if (e.target.classList && e.target.classList.contains('resize-h')) return;
+    const wrap = e.currentTarget;
+    const elId = wrap.dataset.elId;
+    const slideEl = wrap.closest('.slide-inner');
+    const sid = slideEl.dataset.slideId;
+    const slide = slideById(sid);
+    const el = slide.elements.find(x => x.id === elId);
+    if (!el) return;
+    state.activeSlideId = sid;
+    if (e.shiftKey) {
+      if (state.selectedIds.includes(elId)) state.selectedIds = state.selectedIds.filter(i => i !== elId);
+      else state.selectedIds = [...state.selectedIds, elId];
+    } else {
+      if (!state.selectedIds.includes(elId)) state.selectedIds = [elId];
+    }
+    if (wrap.isContentEditable) return;
+    state.histPushed = false;
+    state.draggingEl = {
+      ids: [...state.selectedIds].filter(id => slide.elements.some(x => x.id === id)),
+      slideId: sid,
+      sx: e.clientX, sy: e.clientY,
+      origins: slide.elements.filter(x => state.selectedIds.includes(x.id)).map(x => ({ id: x.id, x: x.x, y: x.y }))
+    };
+    e.stopPropagation();
+    e.preventDefault();
+    renderAll();
+  }
+
+  function onResizeMouseDown(e) {
+    e.stopPropagation();
+    e.preventDefault();
+    const handle = e.target.dataset.handle;
+    const wrap = e.target.closest('.el');
+    const elId = wrap.dataset.elId;
+    const slideEl = wrap.closest('.slide-inner');
+    const slide = slideById(slideEl.dataset.slideId);
+    const el = slide.elements.find(x => x.id === elId);
+    if (!el) return;
+    state.activeSlideId = slide.id;
+    state.selectedIds = [elId];
+    state.histPushed = false;
+    state.resizing = {
+      handle, elId, slideId: slide.id,
+      sx: e.clientX, sy: e.clientY,
+      ox: el.x, oy: el.y, ow: el.w, oh: el.h,
+      aspectLocked: el.type === 'image' && el.aspectLocked !== false,
+      aspect: el.w / Math.max(el.h, 1)
+    };
+    renderAll();
+  }
+
+  window.addEventListener('mousemove', (e) => {
+    if (state.draggingSlide) {
+      const d = state.draggingSlide;
+      const slide = slideById(d.id);
+      const dx = (e.clientX - d.sx) / state.view.z, dy = (e.clientY - d.sy) / state.view.z;
+      if (!state.histPushed && (dx * dx + dy * dy > 4)) { pushHistory(); state.histPushed = true; }
+      slide.x = snapVal(d.ox + dx);
+      slide.y = snapVal(d.oy + dy);
+      renderWorld();
+    }
+    if (state.draggingEl) {
+      const d = state.draggingEl;
+      const slide = slideById(d.slideId);
+      const dx = (e.clientX - d.sx) / state.view.z, dy = (e.clientY - d.sy) / state.view.z;
+      if (!state.histPushed && (dx * dx + dy * dy > 4)) { pushHistory(); state.histPushed = true; }
+      for (const o of d.origins) {
+        const el = slide.elements.find(x => x.id === o.id);
+        if (el) {
+          el.x = snapVal(o.x + dx);
+          el.y = snapVal(o.y + dy);
+        }
+      }
+      renderWorld();
+    }
+    if (state.resizing) {
+      const r = state.resizing;
+      const slide = slideById(r.slideId);
+      const el = slide.elements.find(x => x.id === r.elId);
+      if (!el) return;
+      const dx = (e.clientX - r.sx) / state.view.z, dy = (e.clientY - r.sy) / state.view.z;
+      if (!state.histPushed && (dx * dx + dy * dy > 1)) { pushHistory(); state.histPushed = true; }
+      const minW = 40, minH = el.type === 'text' ? 24 : 32;
+      let nx = r.ox, ny = r.oy, nw = r.ow, nh = r.oh;
+      const hdl = r.handle;
+      if (hdl.includes('e')) nw = Math.max(minW, r.ow + dx);
+      if (hdl.includes('s')) nh = Math.max(minH, r.oh + dy);
+      if (hdl.includes('w')) { nw = Math.max(minW, r.ow - dx); nx = r.ox + r.ow - nw; }
+      if (hdl.includes('n')) { nh = Math.max(minH, r.oh - dy); ny = r.oy + r.oh - nh; }
+      if (r.aspectLocked && el.type === 'image') {
+        if (hdl === 'e' || hdl === 'w') nh = nw / r.aspect;
+        else if (hdl === 'n' || hdl === 's') nw = nh * r.aspect;
+        else {
+          nw = Math.max(minW, r.ow + dx);
+          nh = nw / r.aspect;
+        }
+        if (hdl.includes('w')) nx = r.ox + r.ow - nw;
+        if (hdl.includes('n')) ny = r.oy + r.oh - nh;
+      }
+      el.x = snapVal(nx); el.y = snapVal(ny); el.w = snapVal(nw); el.h = snapVal(nh);
+      renderWorld();
+    }
+    if (state.panning) {
+      state.view.x += e.clientX - state.panning.lx;
+      state.view.y += e.clientY - state.panning.ly;
+      state.panning.lx = e.clientX;
+      state.panning.ly = e.clientY;
+      renderWorld();
+    }
+  });
+
+  window.addEventListener('mouseup', () => {
+    if (state.draggingSlide || state.draggingEl || state.resizing) {
+      state.draggingSlide = null;
+      state.draggingEl = null;
+      state.resizing = null;
+      state.histPushed = false;
+      renderAll();
+    }
+    state.panning = null;
+  });
+
+  viewport.addEventListener('mousedown', (e) => {
+    if (e.target === viewport && !state.spacePan) {
+      state.selectedIds = [];
+      renderAll();
+    }
+    if (state.spacePan && e.button === 0) {
+      state.panning = { lx: e.clientX, ly: e.clientY };
+      e.preventDefault();
+    }
+  });
+
+  viewport.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const delta = e.deltaY > 0 ? -0.08 : 0.08;
+    const oz = state.view.z;
+    const nz = Math.min(2.5, Math.max(0.15, oz + delta));
+    const vr = viewport.getBoundingClientRect();
+    const cx = e.clientX - vr.left, cy = e.clientY - vr.top;
+    const wx = (cx - state.view.x) / oz, wy = (cy - state.view.y) / oz;
+    state.view.z = nz;
+    state.view.x = cx - wx * nz;
+    state.view.y = cy - wy * nz;
+    renderAll();
+  }, { passive: false });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.target.closest('.help-overlay.on')) {
+      if (e.key === 'Escape') closeHelp();
+      return;
+    }
+    if (state.editingTextId) {
+      if (e.key === 'Escape') { e.preventDefault(); commitTextEdit(); }
+      return;
+    }
+    if (e.code === 'Space' && !e.repeat) { state.spacePan = true; viewport.style.cursor = 'grab'; }
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+    if (mod && (e.key === 'y' || (e.key === 'Z' && e.shiftKey))) { e.preventDefault(); redo(); return; }
+    if (mod && e.key === 'n') { e.preventDefault(); openSlideTemplateModal(); return; }
+    if (e.key === '?' || (e.shiftKey && e.key === '/')) { e.preventDefault(); openHelp(); return; }
+    if (e.key === 'f' || e.key === 'F') { if (!mod) { e.preventDefault(); togglePresent(); } return; }
+    if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key) && state.selectedIds.length && activeSlide()) {
+      const step = e.shiftKey ? 8 : 1;
+      pushHistory();
+      const sl = activeSlide();
+      const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+      const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+      for (const id of state.selectedIds) {
+        const el = sl.elements.find(x => x.id === id);
+        if (el) { el.x = snapVal(el.x + dx); el.y = snapVal(el.y + dy); }
+      }
+      e.preventDefault();
+      renderAll();
+    }
+    if ((e.key === '+' || e.key === '=') && !mod) {
+      state.view.z = Math.min(2.5, state.view.z * 1.12);
+      renderAll(); e.preventDefault();
+    }
+    if (e.key === '-' && !mod) {
+      state.view.z = Math.max(0.15, state.view.z / 1.12);
+      renderAll(); e.preventDefault();
+    }
+  });
+
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'Space') { state.spacePan = false; viewport.style.cursor = ''; }
+  });
+
+  function openHelp() { $('#help-overlay').classList.add('on'); }
+  function closeHelp() { $('#help-overlay').classList.remove('on'); }
+
+  function slidePresetElements(preset) {
+    if (preset === 'twocol') {
+      return [
+        { id: uid(), type: 'text', x: 48, y: 40, w: 864, h: 72, z: 1, text: '제목', role: 'title', align: 'left' },
+        { id: uid(), type: 'text', x: 48, y: 140, w: 420, h: 320, z: 2, text: '왼쪽 본문\n• 항목', role: 'body', align: 'left' },
+        { id: uid(), type: 'text', x: 492, y: 140, w: 420, h: 320, z: 2, text: '오른쪽 본문\n• 항목', role: 'body', align: 'left' }
+      ];
+    }
+    if (preset === 'imgright') {
+      return [
+        { id: uid(), type: 'text', x: 48, y: 48, w: 440, h: 80, z: 1, text: '슬라이드 제목', role: 'title', align: 'left' },
+        { id: uid(), type: 'text', x: 48, y: 148, w: 440, h: 280, z: 2, text: '본문을 입력하세요.', role: 'body', align: 'left' },
+        { id: uid(), type: 'image', x: 520, y: 100, w: 392, h: 340, z: 3, src: '', aspectLocked: true }
+      ];
+    }
+    return [];
+  }
+
+  function applyNewSlidePreset(preset) {
+    pushHistory();
+    const s = newSlide();
+    s.elements = slidePresetElements(preset);
+    state.slides.push(s);
+    state.activeSlideId = s.id;
+    state.selectedIds = [];
+    renderAll();
+    if (isNarrowLayout()) setInspectorDrawer(false);
+    const labels = { blank: '빈 슬라이드', twocol: '제목+2단 본문', imgright: '이미지 우측' };
+    toast('추가됨: ' + (labels[preset] || preset));
+  }
+
+  function openSlideTemplateModal() {
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="tpl-title">
+        <h3 id="tpl-title">새 슬라이드</h3>
+        <p style="font-size:.85rem;color:var(--text-muted);margin:0 0 .75rem">템플릿을 선택하면 요소가 채워진 슬라이드가 캔버스에 추가됩니다.</p>
+        <div class="row" style="flex-direction:column;align-items:stretch;gap:.45rem">
+          <button type="button" class="primary" id="tpl-blank">빈 슬라이드</button>
+          <button type="button" id="tpl-twocol">제목 + 본문 2단</button>
+          <button type="button" id="tpl-imgright">제목·본문 + 이미지 우측</button>
+        </div>
+        <div class="row" style="margin-top:.75rem"><button type="button" id="tpl-close">취소</button></div>
+      </div>`;
+    document.body.appendChild(overlay);
+    const close = () => overlay.remove();
+    $('#tpl-blank', overlay).onclick = () => { applyNewSlidePreset('blank'); close(); };
+    $('#tpl-twocol', overlay).onclick = () => { applyNewSlidePreset('twocol'); close(); };
+    $('#tpl-imgright', overlay).onclick = () => { applyNewSlidePreset('imgright'); close(); };
+    $('#tpl-close', overlay).onclick = close;
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+  }
+
+  function addSlideAction() {
+    openSlideTemplateModal();
+  }
+
+  function dupSlideAction() {
+    const src = activeSlide();
+    if (!src) return;
+    pushHistory();
+    const copy = deepClone(src);
+    copy.id = uid();
+    copy.x = snapVal(src.x + 40);
+    copy.y = snapVal(src.y + 40);
+    copy.elements = copy.elements.map(e => ({ ...e, id: uid() }));
+    const idx = state.slides.findIndex(s => s.id === src.id);
+    state.slides.splice(idx + 1, 0, copy);
+    state.activeSlideId = copy.id;
+    state.selectedIds = [];
+    renderAll();
+  }
+
+  function delSlideAction() {
+    if (state.slides.length <= 1) { toast('슬라이드는 최소 1개 필요합니다'); return; }
+    pushHistory();
+    const idx = state.slides.findIndex(s => s.id === state.activeSlideId);
+    state.slides.splice(idx, 1);
+    state.activeSlideId = state.slides[Math.max(0, idx - 1)].id;
+    state.selectedIds = [];
+    renderAll();
+  }
+
+  function delSelectedElements() {
+    const sl = activeSlide();
+    if (!sl || !state.selectedIds.length) return false;
+    pushHistory();
+    sl.elements = sl.elements.filter(e => !state.selectedIds.includes(e.id));
+    state.selectedIds = [];
+    renderAll();
+    return true;
+  }
+
+  function focusActiveSlide() {
+    const s = activeSlide();
+    if (!s) return;
+    const vr = viewport.getBoundingClientRect();
+    state.view.x = vr.width / 2 - (s.x + s.w / 2) * state.view.z;
+    state.view.y = vr.height / 2 - (s.y + s.h / 2) * state.view.z;
+    renderAll();
+    toast('선택 슬라이드로 포커스');
+  }
+
+  function updateInspector() {
+    const sl = activeSlide();
+    const one = state.selectedIds.length === 1 && sl;
+    const el = one ? sl.elements.find(e => e.id === state.selectedIds[0]) : null;
+    $('#text-style-row').style.display = el && el.type === 'text' ? 'flex' : 'none';
+    $('#img-opt-row').style.display = el && el.type === 'image' ? 'flex' : 'none';
+    $('#layer-row').style.display = el && (el.type === 'image' || el.type === 'text') ? 'flex' : 'none';
+    if (el && el.type === 'text') {
+      $('#sel-role').value = el.role || 'body';
+      $('#sel-align').value = el.align || 'left';
+    }
+    if (el && el.type === 'image') $('#opt-aspect').checked = el.aspectLocked !== false;
+  }
+
+  $('#btn-new-slide').onclick = () => addSlideAction();
+  $('#btn-dup-slide').onclick = () => dupSlideAction();
+  $('#btn-del-slide').onclick = () => delSlideAction();
+  $('#btn-undo').onclick = () => undo();
+  $('#btn-redo').onclick = () => redo();
+  $('#btn-focus').onclick = () => focusActiveSlide();
+  $('#opt-snap').onchange = (e) => { state.snap = e.target.checked; };
+  $('#btn-help').onclick = () => openHelp();
+  $('#help-close').onclick = () => closeHelp();
+  $('#sel-role').onchange = (e) => {
+    const sl = activeSlide(), el = sl && sl.elements.find(x => x.id === state.selectedIds[0]);
+    if (!el || el.type !== 'text') return;
+    pushHistory();
+    el.role = e.target.value;
+    renderAll();
+  };
+  $('#sel-align').onchange = (e) => {
+    const sl = activeSlide(), el = sl && sl.elements.find(x => x.id === state.selectedIds[0]);
+    if (!el || el.type !== 'text') return;
+    pushHistory();
+    el.align = e.target.value;
+    renderAll();
+  };
+  $('#opt-aspect').onchange = (e) => {
+    const sl = activeSlide(), el = sl && sl.elements.find(x => x.id === state.selectedIds[0]);
+    if (!el || el.type !== 'image') return;
+    pushHistory();
+    el.aspectLocked = e.target.checked;
+  };
+  $('#btn-back').onclick = () => nudgeLayer(-1);
+  $('#btn-front').onclick = () => nudgeLayer(1);
+
+  function nudgeLayer(dir) {
+    const sl = activeSlide();
+    if (!sl || state.selectedIds.length !== 1) return;
+    const el = sl.elements.find(x => x.id === state.selectedIds[0]);
+    if (!el) return;
+    pushHistory();
+    const sorted = [...sl.elements].sort((a, b) => (a.z || 0) - (b.z || 0));
+    const i = sorted.indexOf(el);
+    const j = i + dir;
+    if (j < 0 || j >= sorted.length) return;
+    const other = sorted[j];
+    const az = el.z || 0, bz = other.z || 0;
+    el.z = bz;
+    other.z = az;
+    renderAll();
+  }
+
+  function alignSelected(mode) {
+    const sl = activeSlide();
+    if (!sl || state.selectedIds.length < 1) return;
+    const els = sl.elements.filter(e => state.selectedIds.includes(e.id));
+    if (!els.length) return;
+    pushHistory();
+    if (els.length === 1) {
+      const e = els[0];
+      if (mode === 'left') e.x = snapVal(48);
+      if (mode === 'right') e.x = snapVal(SLIDE_W - e.w - 48);
+      if (mode === 'hcenter') e.x = snapVal(SLIDE_W / 2 - e.w / 2);
+      if (mode === 'top') e.y = snapVal(48);
+      if (mode === 'bottom') e.y = snapVal(SLIDE_H - e.h - 48);
+      if (mode === 'vcenter') e.y = snapVal(SLIDE_H / 2 - e.h / 2);
+    } else {
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const e of els) {
+        minX = Math.min(minX, e.x); minY = Math.min(minY, e.y);
+        maxX = Math.max(maxX, e.x + e.w); maxY = Math.max(maxY, e.y + e.h);
+      }
+      const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+      for (const e of els) {
+        if (mode === 'left') e.x = snapVal(minX);
+        if (mode === 'right') e.x = snapVal(maxX - e.w);
+        if (mode === 'hcenter') e.x = snapVal(cx - e.w / 2);
+        if (mode === 'top') e.y = snapVal(minY);
+        if (mode === 'bottom') e.y = snapVal(maxY - e.h);
+        if (mode === 'vcenter') e.y = snapVal(cy - e.h / 2);
+      }
+    }
+    renderAll();
+  }
+
+  $$('[data-align]').forEach(btn => {
+    btn.onclick = () => alignSelected(btn.dataset.align);
+  });
+
+  function distributeSelected(axis) {
+    const sl = activeSlide();
+    if (!sl || state.selectedIds.length < 3) { toast('분배는 요소 3개 이상 선택'); return; }
+    const els = sl.elements.filter(e => state.selectedIds.includes(e.id));
+    if (els.length < 3) return;
+    pushHistory();
+    if (axis === 'h') {
+      els.sort((a, b) => a.x - b.x);
+      const L = els[0].x, R = els[els.length - 1].x + els[els.length - 1].w;
+      const totalW = els.reduce((s, e) => s + e.w, 0);
+      const gap = (R - L - totalW) / (els.length - 1);
+      let x = L;
+      for (const e of els) {
+        e.x = snapVal(x);
+        x += e.w + gap;
+      }
+    } else {
+      els.sort((a, b) => a.y - b.y);
+      const T = els[0].y, B = els[els.length - 1].y + els[els.length - 1].h;
+      const totalH = els.reduce((s, e) => s + e.h, 0);
+      const gap = (B - T - totalH) / (els.length - 1);
+      let y = T;
+      for (const e of els) {
+        e.y = snapVal(y);
+        y += e.h + gap;
+      }
+    }
+    renderAll();
+  }
+
+  $$('[data-dist]').forEach(btn => {
+    btn.onclick = () => distributeSelected(btn.dataset.dist);
+  });
+
+  $('#btn-add-text').onclick = () => {
+    const sl = activeSlide();
+    if (!sl) return;
+    pushHistory();
+    sl.elements.push({
+      id: uid(), type: 'text', x: 80, y: 100, w: 400, h: 120, z: (Math.max(0, ...sl.elements.map(e => e.z || 0)) + 1),
+      text: '새 텍스트', role: 'body', align: 'left'
+    });
+    state.selectedIds = [sl.elements[sl.elements.length - 1].id];
+    renderAll();
+  };
+
+  $('#btn-add-image').onclick = () => $('#img-file').click();
+  $('#img-file').onchange = (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!f || !f.type.startsWith('image/')) return;
+    const sl = activeSlide();
+    if (!sl) return;
+    addImageFile(sl, f, null);
+  };
+
+  function addImageFile(sl, file, dropEvt) {
+    pushHistory();
+    const id = uid();
+    let x = 100, y = 100;
+    if (dropEvt) {
+      const inner = dropEvt.currentTarget;
+      const r = inner.getBoundingClientRect();
+      const lx = (dropEvt.clientX - r.left) / state.view.z;
+      const ly = (dropEvt.clientY - r.top) / state.view.z;
+      x = snapVal(lx - 120); y = snapVal(ly - 80);
+    }
+    const el = {
+      id, type: 'image', x, y, w: 280, h: 180, z: (Math.max(0, ...sl.elements.map(e => e.z || 0)) + 1),
+      src: '', aspectLocked: true, uploading: true, progress: 0
+    };
+    sl.elements.push(el);
+    state.activeSlideId = sl.id;
+    state.selectedIds = [id];
+    renderAll();
+    const reader = new FileReader();
+    let p = 0;
+    const tick = setInterval(() => {
+      p = Math.min(100, p + 18);
+      const cur = sl.elements.find(e => e.id === id);
+      if (cur) { cur.progress = p; renderWorld(); }
+      if (p >= 100) clearInterval(tick);
+    }, 60);
+    reader.onload = () => {
+      clearInterval(tick);
+      const cur = sl.elements.find(e => e.id === id);
+      if (!cur) return;
+      cur.src = reader.result;
+      cur.uploading = false;
+      delete cur.progress;
+      const im = new Image();
+      im.onload = () => {
+        const c = sl.elements.find(e => e.id === id);
+        if (!c) return;
+        const ar = im.naturalWidth / Math.max(im.naturalHeight, 1);
+        c.h = snapVal(c.w / ar);
+        renderAll();
+      };
+      im.src = cur.src;
+      renderAll();
+    };
+    reader.onerror = () => {
+      const cur = sl.elements.find(e => e.id === id);
+      if (cur) { cur.uploading = false; cur.src = ''; toast('이미지 로드 실패'); }
+      renderAll();
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function exportJson() {
+    const data = { version: 1, slides: state.slides, activeSlideId: state.activeSlideId };
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'boarddeck-deck.json';
+    a.click();
+    URL.revokeObjectURL(a.href);
+    toast('JSON 저장됨');
+  }
+
+  function escapeHtml(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function appendPrintElement(inner, el) {
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'position:absolute;left:' + el.x + 'px;top:' + el.y + 'px;width:' + el.w + 'px;height:' + el.h + 'px;z-index:' + (el.z || 1) + ';box-sizing:border-box;';
+    if (el.type === 'text') {
+      const role = el.role || 'body';
+      let fs = '16px', fw = '400', lh = '1.45';
+      if (role === 'title') { fs = '33.6px'; fw = '600'; lh = '1.15'; }
+      else if (role === 'subtitle') { fs = '21.6px'; fw = '500'; lh = '1.2'; }
+      wrap.style.fontFamily = '"Source Serif 4",Georgia,serif';
+      wrap.style.color = '#1a1a24';
+      wrap.style.fontSize = fs;
+      wrap.style.fontWeight = fw;
+      wrap.style.lineHeight = lh;
+      wrap.style.textAlign = el.align || 'left';
+      wrap.style.whiteSpace = 'pre-wrap';
+      wrap.style.wordBreak = 'break-word';
+      wrap.textContent = el.text || '';
+      inner.appendChild(wrap);
+    } else if (el.type === 'image' && el.src) {
+      wrap.style.background = '#f0f0f3';
+      const img = document.createElement('img');
+      img.src = el.src;
+      img.alt = '';
+      img.style.cssText = 'width:100%;height:100%;object-fit:fill;display:block';
+      wrap.appendChild(img);
+      inner.appendChild(wrap);
+    }
+  }
+
+  function buildPrintDeck() {
+    let host = $('#print-deck');
+    if (!host) {
+      host = document.createElement('div');
+      host.id = 'print-deck';
+      document.body.appendChild(host);
+    }
+    host.className = 'print-deck-host';
+    host.innerHTML = '';
+    state.slides.forEach((slide) => {
+      const page = document.createElement('div');
+      page.className = 'print-slide-page';
+      const inner = document.createElement('div');
+      inner.className = 'print-slide-inner';
+      for (const el of [...slide.elements].sort((a, b) => (a.z || 0) - (b.z || 0))) {
+        appendPrintElement(inner, el);
+      }
+      page.appendChild(inner);
+      host.appendChild(page);
+    });
+  }
+
+  function cleanupPrintDeck() {
+    const host = $('#print-deck');
+    if (host) host.remove();
+  }
+
+  function tryPrintDeck() {
+    if (!state.slides.length) {
+      toast('인쇄할 슬라이드가 없습니다');
+      return;
+    }
+    if (typeof window.print !== 'function') {
+      toast('이 환경에서는 인쇄를 사용할 수 없습니다');
+      return;
+    }
+    try {
+      buildPrintDeck();
+      let cleaned = false;
+      const done = () => {
+        if (cleaned) return;
+        cleaned = true;
+        cleanupPrintDeck();
+        window.removeEventListener('afterprint', done);
+      };
+      window.addEventListener('afterprint', done);
+      window.print();
+      setTimeout(done, 120000);
+    } catch (err) {
+      cleanupPrintDeck();
+      toast('인쇄 준비 실패: ' + (err && err.message ? err.message : String(err)));
+    }
+  }
+
+  function exportSelfContainedHtml() {
+    if (!state.slides.length) {
+      toast('보낼 슬라이드가 없습니다');
+      return;
+    }
+    try {
+      const slidesBlocks = state.slides.map((slide, idx) => {
+        let inner = '';
+        for (const el of [...slide.elements].sort((a, b) => (a.z || 0) - (b.z || 0))) {
+          if (el.type === 'text') {
+            const role = el.role || 'body';
+            let cls = 't-body';
+            if (role === 'title') cls = 't-title';
+            else if (role === 'subtitle') cls = 't-sub';
+            inner += '<div class="el ' + cls + '" style="left:' + el.x + 'px;top:' + el.y + 'px;width:' + el.w + 'px;height:' + el.h + 'px;text-align:' + (el.align || 'left') + '">' + escapeHtml(el.text || '') + '</div>';
+          } else if (el.type === 'image' && el.src) {
+            inner += '<div class="el img" style="left:' + el.x + 'px;top:' + el.y + 'px;width:' + el.w + 'px;height:' + el.h + 'px"><img src="' + escapeHtml(el.src) + '" alt="" /></div>';
+          }
+        }
+        return '<section class="slide-page" aria-label="슬라이드 ' + (idx + 1) + '"><div class="slide-box">' + inner + '</div></section>';
+      }).join('\n');
+      const html = '<!DOCTYPE html>\n<html lang="ko">\n<head>\n<meta charset="UTF-8" />\n<meta name="viewport" content="width=device-width, initial-scale=1" />\n<title>Boarddeck — 읽기 전용</title>\n<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&display=swap" rel="stylesheet" />\n<style>\nbody{margin:0;background:#111;font-family:system-ui,sans-serif;color:#eee;}\np.note{max-width:720px;margin:1rem auto;padding:0 1rem;font-size:.85rem;color:#aaa;}\n.slide-page{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:1rem;box-sizing:border-box;page-break-after:always;}\n.slide-box{position:relative;width:960px;height:540px;background:#fff;border-radius:4px;box-shadow:0 8px 32px rgba(0,0,0,.2);overflow:hidden;}\n.el{position:absolute;box-sizing:border-box;word-break:break-word;white-space:pre-wrap;font-family:"Source Serif 4",Georgia,serif;color:#1a1a24;}\n.t-title{font-size:2.1rem;font-weight:600;line-height:1.15;}\n.t-sub{font-size:1.35rem;font-weight:500;opacity:.9;}\n.t-body{font-size:1rem;line-height:1.45;}\n.el.img{background:#f0f0f3;}\n.el.img img{width:100%;height:100%;object-fit:fill;display:block;}\n@media print{\nbody{background:#fff;}\np.note{display:none;}\n.slide-page{page-break-after:always;padding:0;}\n}\n</style>\n</head>\n<body>\n<p class="note">Boarddeck 읽기 전용보내기입니다. 동료에게 파일을 전달하거나 정적 호스팅(Netlify, GitHub Pages 등)에 올리면 URL로 공유할 수 있습니다. 인쇄 시 브라우저에서 인쇄를 선택하세요.</p>\n' + slidesBlocks + '\n</body>\n</html>';
+      const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'boarddeck-readonly.html';
+      a.click();
+      URL.revokeObjectURL(a.href);
+      toast('읽기 전용 HTML 저장됨 · 정적 호스팅으로 링크 공유 가능');
+    } catch (err) {
+      toast('HTML보내기 실패: ' + (err && err.message ? err.message : String(err)));
+    }
+  }
+
+  function importJsonFile(file) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const data = JSON.parse(reader.result);
+        if (!data.slides || !Array.isArray(data.slides)) throw new Error('형식 오류');
+        pushHistory();
+        state.slides = data.slides;
+        state.activeSlideId = data.activeSlideId && slideById(data.activeSlideId) ? data.activeSlideId : state.slides[0].id;
+        state.selectedIds = [];
+        state.history.past = [];
+        state.history.future = [];
+        updateUndoUi();
+        renderAll();
+        toast('불러오기 완료');
+      } catch (err) {
+        toast('JSON 파싱 실패: ' + err.message);
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  $('#btn-export').onclick = exportJson;
+  $('#btn-print').onclick = () => tryPrintDeck();
+  $('#btn-export-self-html').onclick = () => exportSelfContainedHtml();
+  $('#btn-import').onclick = () => $('#file-io').click();
+  $('#btn-inspector-drawer').onclick = () => {
+    const ins = $('#inspector');
+    setInspectorDrawer(!ins.classList.contains('drawer-open'));
+  };
+  $('#panel-drawer-backdrop').onclick = () => setInspectorDrawer(false);
+  $('#file-io').onchange = (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (f) importJsonFile(f);
+  };
+
+  let presentIdx = 0;
+  const presentRoot = $('#present-root');
+  const presentStage = $('#present-stage');
+  const presentHud = $('#present-hud');
+
+  function togglePresent() {
+    if (presentRoot.classList.contains('on')) { exitPresent(); return; }
+    if (!state.slides.length) return;
+    presentIdx = Math.max(0, state.slides.findIndex(s => s.id === state.activeSlideId));
+    presentRoot.classList.add('on');
+    presentRoot.setAttribute('aria-hidden', 'false');
+    renderPresentSlide();
+    document.body.style.overflow = 'hidden';
+  }
+
+  function exitPresent() {
+    presentRoot.classList.remove('on');
+    presentRoot.setAttribute('aria-hidden', 'true');
+    document.body.style.overflow = '';
+  }
+
+  const presentPrev = $('#present-prev');
+  const presentNext = $('#present-next');
+
+  function renderPresentSlide() {
+    const slide = state.slides[presentIdx];
+    if (!slide) return;
+    presentStage.innerHTML = '';
+    const inner = document.createElement('div');
+    inner.className = 'slide-inner';
+    inner.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;cursor:pointer';
+    const scale = presentStage.clientWidth / SLIDE_W;
+    inner.style.transform = 'scale(' + scale + ')';
+    inner.style.transformOrigin = 'top left';
+    inner.style.width = SLIDE_W + 'px';
+    inner.style.height = SLIDE_H + 'px';
+    const hasNext = presentIdx < state.slides.length - 1;
+    if (hasNext) {
+      inner.setAttribute('role', 'button');
+      inner.setAttribute('tabindex', '0');
+      inner.setAttribute('aria-label', '다음 슬라이드로 진행');
+      inner.onclick = (ev) => {
+        ev.stopPropagation();
+        presentIdx++;
+        renderPresentSlide();
+      };
+      inner.onkeydown = (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          presentIdx++;
+          renderPresentSlide();
+        }
+      };
+    } else {
+      inner.removeAttribute('role');
+      inner.setAttribute('tabindex', '-1');
+      inner.setAttribute('aria-label', '마지막 슬라이드');
+      inner.onclick = null;
+      inner.onkeydown = null;
+    }
+    for (const el of [...slide.elements].sort((a, b) => (a.z || 0) - (b.z || 0))) {
+      const node = renderElement(slide, el);
+      node.classList.remove('selected');
+      $$('.resize-h', node).forEach(h => h.remove());
+      inner.appendChild(node);
+    }
+    presentStage.appendChild(inner);
+    presentHud.textContent = (presentIdx + 1) + ' / ' + state.slides.length + '  ·  ESC 종료';
+    if (presentPrev) {
+      presentPrev.disabled = presentIdx <= 0;
+      presentPrev.setAttribute('aria-disabled', presentIdx <= 0 ? 'true' : 'false');
+    }
+    if (presentNext) {
+      presentNext.disabled = presentIdx >= state.slides.length - 1;
+      presentNext.setAttribute('aria-disabled', presentIdx >= state.slides.length - 1 ? 'true' : 'false');
+    }
+  }
+
+  window.addEventListener('resize', () => {
+    if (!isNarrowLayout()) setInspectorDrawer(false);
+    if (presentRoot.classList.contains('on')) renderPresentSlide();
+  });
+
+  $('#btn-present').onclick = () => togglePresent();
+
+  if (presentPrev) {
+    presentPrev.onclick = (e) => {
+      e.stopPropagation();
+      if (presentIdx > 0) { presentIdx--; renderPresentSlide(); }
+    };
+  }
+  if (presentNext) {
+    presentNext.onclick = (e) => {
+      e.stopPropagation();
+      if (presentIdx < state.slides.length - 1) { presentIdx++; renderPresentSlide(); }
+    };
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (!presentRoot.classList.contains('on')) return;
+    if (e.key === 'Escape') { e.preventDefault(); exitPresent(); return; }
+    if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') {
+      e.preventDefault();
+      if (presentIdx < state.slides.length - 1) { presentIdx++; renderPresentSlide(); }
+    }
+    if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+      e.preventDefault();
+      if (presentIdx > 0) { presentIdx--; renderPresentSlide(); }
+    }
+  });
+
+  presentRoot.addEventListener('click', (e) => {
+    if (e.target.closest('.present-controls')) return;
+    if (e.target === presentRoot || e.target === presentHud) {
+      if (presentIdx < state.slides.length - 1) { presentIdx++; renderPresentSlide(); }
+    }
+  });
+
+  const AI_PRESETS = [
+    { k: /런칭|제품|출시/, out: { title: '제품 런칭', body: '• 왜 지금인가\n• 핵심 가치 제안\n• 다음 단계' } },
+    { k: /교육|강의|트레이닝/, out: { title: '세션 개요', body: '• 학습 목표\n• 핵심 개념 3가지\n• 실습 안내' } },
+    { k: /분기|실적|리뷰/, out: { title: '분기 리뷰', body: '• 하이라이트\n• 리스크와 대응\n• 다음 분기 우선순위' } },
+    { k: /팀|소개/, out: { title: '팀 소개', body: '• 우리가 하는 일\n• 협업 원칙\n• 연락 채널' } }
+  ];
+
+  function aiPickPreset(topic) {
+    const t = (topic || '').toLowerCase();
+    for (const p of AI_PRESETS) if (p.k.test(t)) return p.out;
+    return { title: topic.slice(0, 28) || '슬라이드 초안', body: '• 첫 번째 메시지\n• 두 번째 메시지\n• 세 번째 메시지' };
+  }
+
+  function applyAudienceToneStrings(title, body, audience, tone) {
+    const a = (audience || '').trim();
+    const t = tone;
+    let pref = '';
+    if (a) {
+      if (/경영|임원|ceo|cxo|경영진/i.test(a)) pref = '[경영진 브리핑] ';
+      else if (/개발|엔지니어|기술|엔지니어링/i.test(a)) pref = '[개발팀용] ';
+      else if (/고객|클라이언트|바이어/i.test(a)) pref = '[고객 메시지] ';
+      else if (/학생|초등|어린이|키즈/i.test(a)) pref = '[쉬운 설명] ';
+      else pref = '[대상: ' + a.slice(0, 18) + (a.length > 18 ? '…' : '') + '] ';
+    }
+    let tit = pref + title;
+    let bod = body;
+    if (t === 'formal') {
+      bod = bod.split('\n').map(line => line.replace(/^•\s*/, '– ').replace(/^→\s*/, '– ')).join('\n');
+      if (/경영|임원|ceo/i.test(a)) bod = '(상기 내용을 검토해 주시기 바랍니다.)\n' + bod;
+    } else if (t === 'casual') {
+      bod = bod.split('\n').map(line => line.replace(/^•\s*/, '→ ').replace(/^–\s*/, '→ ')).join('\n');
+      if (/팀|동료/i.test(a)) bod = '함께 공유해요.\n' + bod;
+    }
+    if (/어린이|초등|키즈/i.test(a)) {
+      bod = bod.replace(/검토/g, '살펴보기').replace(/이행/g, '실행').replace(/우선순위/g, '중요한 순서');
+    }
+    return { title: tit.trim(), body: bod };
+  }
+
+  function layoutDeviationIsLarge(slide, boxes) {
+    let maxScore = 0;
+    for (const b of boxes) {
+      const el = slide.elements.find(e => e.id === b.id);
+      if (!el) continue;
+      const score = Math.abs(el.x - b.x) + Math.abs(el.y - b.y) + Math.abs(el.w - b.w) * 0.15 + Math.abs(el.h - b.h) * 0.15;
+      maxScore = Math.max(maxScore, score);
+    }
+    return maxScore > 96;
+  }
+
+  function applyAiLayoutBoxes(sl, boxes) {
+    pushHistory();
+    for (const b of boxes) {
+      const el = sl.elements.find(e => e.id === b.id);
+      if (el) { el.x = b.x; el.y = b.y; el.w = b.w; el.h = b.h; }
+    }
+    state.aiLayoutGhost = null;
+    renderAll();
+    toast('레이아웃 적용됨');
+  }
+
+  $('#btn-ai-text').onclick = () => openAiTextModal();
+
+  function openAiTextModal() {
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `
+      <div class="modal" role="dialog" aria-modal="true">
+        <h3>AI 텍스트 (시뮬)</h3>
+        <p style="font-size:.85rem;color:var(--text-muted);margin:0 0 .75rem">로컬 시뮬입니다. 청중·톤에 따라 문구가 규칙 기반으로 바뀝니다. 네트워크 오류를 가정할 때는 <b>다시 시도</b>를 누르세요.</p>
+        <label style="font-size:.75rem;color:var(--text-muted)">주제</label>
+        <input type="text" id="ai-topic" placeholder="예: 제품 런칭 소개" style="margin:.25rem 0 .5rem" />
+        <label style="font-size:.75rem;color:var(--text-muted)">청중</label>
+        <input type="text" id="ai-aud" placeholder="예: 경영진, 개발팀, 고객, 학생" style="margin:.25rem 0 .5rem" />
+        <label style="font-size:.75rem;color:var(--text-muted)">톤</label>
+        <select id="ai-tone" style="margin:.25rem 0 .75rem">
+          <option value="neutral">중립</option>
+          <option value="formal">격식</option>
+          <option value="casual">캐주얼</option>
+        </select>
+        <label style="font-size:.75rem;color:var(--text-muted)">미리보기</label>
+        <textarea id="ai-preview" readonly style="margin:.25rem 0" placeholder="생성 결과가 여기에 표시됩니다."></textarea>
+        <p id="ai-empty-hint" style="display:none;font-size:.75rem;color:var(--danger);margin:0 0 .5rem">생성 결과가 비었습니다. 주제를 바꾸거나 다시 시도하세요.</p>
+        <div class="row" style="margin-top:.5rem">
+          <button type="button" id="ai-gen">생성</button>
+          <button type="button" id="ai-retry">다시 시도</button>
+          <button type="button" class="primary" id="ai-apply-rep">덮어쓰기</button>
+          <button type="button" id="ai-apply-add">삽입</button>
+          <button type="button" id="ai-close">닫기</button>
+        </div>
+        <p style="font-size:.72rem;color:var(--text-muted);margin:.5rem 0 0">민감 주제는 자동 생성에서 제외될 수 있습니다(시뮬).</p>
+      </div>`;
+    document.body.appendChild(overlay);
+    const topicEl = $('#ai-topic', overlay);
+    const preview = $('#ai-preview', overlay);
+    const emptyHint = $('#ai-empty-hint', overlay);
+    let lastLines = '';
+    const runGen = () => {
+      emptyHint.style.display = 'none';
+      const topic = topicEl.value.trim() || '일반 발표';
+      const audience = ($('#ai-aud', overlay) && $('#ai-aud', overlay).value) ? $('#ai-aud', overlay).value.trim() : '';
+      if (/(폭력|불법|테러|자해)/.test(topic)) {
+        preview.value = '';
+        lastLines = '';
+        emptyHint.textContent = '민감 주제는 자동 생성에서 제외됩니다. 다른 주제를 입력하거나 다시 시도하세요.';
+        emptyHint.style.display = 'block';
+        return;
+      }
+      const tone = $('#ai-tone', overlay).value;
+      const base = aiPickPreset(topic);
+      const merged = applyAudienceToneStrings(base.title, base.body, audience, tone);
+      lastLines = merged.title + '\n\n' + merged.body;
+      preview.value = lastLines;
+      if (!lastLines.trim()) {
+        emptyHint.textContent = '생성 결과가 비었습니다. 주제를 바꾸거나 다시 시도하세요.';
+        emptyHint.style.display = 'block';
+      }
+    };
+    $('#ai-gen', overlay).onclick = () => runGen();
+    $('#ai-retry', overlay).onclick = () => runGen();
+    $('#ai-apply-rep', overlay).onclick = () => {
+      if (!lastLines || !lastLines.trim()) {
+        toast('적용할 텍스트가 없습니다. 생성이 비었거나 네트워크 실패일 수 있습니다. 다시 시도하세요.');
+        emptyHint.textContent = '적용할 내용이 없습니다. 생성 또는 다시 시도를 먼저 해 주세요.';
+        emptyHint.style.display = 'block';
+        return;
+      }
+      applyAiText(lastLines, true);
+      overlay.remove();
+    };
+    $('#ai-apply-add', overlay).onclick = () => {
+      if (!lastLines || !lastLines.trim()) {
+        toast('삽입할 텍스트가 없습니다. 생성 또는 다시 시도 후 적용하세요.');
+        emptyHint.style.display = 'block';
+        return;
+      }
+      applyAiText(lastLines, false);
+      overlay.remove();
+    };
+    $('#ai-close', overlay).onclick = () => overlay.remove();
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
+  }
+
+  function applyAiText(text, replace) {
+    const sl = activeSlide();
+    if (!sl) return;
+    pushHistory();
+    const lines = text.split('\n').filter(Boolean);
+    const titleLine = lines[0] || '제목';
+    const rest = lines.slice(1).join('\n') || '본문';
+    if (state.selectedIds.length === 1) {
+      const el = sl.elements.find(e => e.id === state.selectedIds[0]);
+      if (el && el.type === 'text') {
+        el.text = replace ? text : (el.text + '\n\n' + text);
+        renderAll();
+        return;
+      }
+    }
+    if (replace) sl.elements = sl.elements.filter(e => e.type !== 'text');
+    sl.elements.push({
+      id: uid(), type: 'text', x: 56, y: 48, w: 820, h: 80, z: 10,
+      text: titleLine, role: 'title', align: 'left'
+    });
+    sl.elements.push({
+      id: uid(), type: 'text', x: 56, y: 160, w: 820, h: 280, z: 9,
+      text: rest, role: 'body', align: 'left'
+    });
+    state.selectedIds = [];
+    renderAll();
+  }
+
+  $('#btn-ai-layout').onclick = () => runAiLayout();
+
+  function runAiLayout() {
+    const sl = activeSlide();
+    if (!sl) return;
+    const texts = sl.elements.filter(e => e.type === 'text');
+    const imgs = sl.elements.filter(e => e.type === 'image');
+    if (!texts.length && !imgs.length) { toast('배치할 요소가 없습니다'); return; }
+    const boxes = [];
+    const title = texts.find(t => t.role === 'title') || texts[0];
+    const bodyTexts = texts.filter(t => t !== title);
+    if (title) boxes.push({ id: title.id, x: 56, y: 48, w: 820, h: Math.min(120, Math.max(64, title.h)) });
+    const imgTop = title ? 140 : 56;
+    if (imgs[0]) boxes.push({ id: imgs[0].id, x: 520, y: imgTop, w: 380, h: 320 });
+    let ty = imgTop;
+    bodyTexts.forEach((t) => {
+      const colW = imgs[0] ? 420 : 820;
+      boxes.push({ id: t.id, x: 56, y: ty, w: colW, h: Math.max(72, t.h) });
+      ty += Math.max(72, t.h) + 20;
+    });
+    if (!title && imgs[0] && !bodyTexts.length) {
+      boxes.length = 0;
+      boxes.push({ id: imgs[0].id, x: 200, y: 100, w: 560, h: 340 });
+    }
+    state.aiLayoutGhost = { slideId: sl.id, boxes };
+    renderAll();
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `
+      <div class="modal">
+        <h3>AI 레이아웃 (시뮬)</h3>
+        <p style="font-size:.85rem;color:var(--text-muted)">와이어 고스트가 캔버스에 표시됩니다. 적용 시 위치가 덮어씌워집니다.</p>
+        <div class="row" style="margin-top:.75rem">
+          <button type="button" class="primary" id="lay-apply">이 슬라이드에 적용</button>
+          <button type="button" id="lay-cancel">취소</button>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+    $('#lay-apply', overlay).onclick = () => {
+      const finish = () => {
+        overlay.remove();
+        renderAll();
+      };
+      const doApply = () => {
+        applyAiLayoutBoxes(sl, boxes);
+        finish();
+      };
+      if (layoutDeviationIsLarge(sl, boxes)) {
+        const c2 = document.createElement('div');
+        c2.className = 'modal-overlay';
+        c2.innerHTML = `
+          <div class="modal" role="dialog" aria-modal="true">
+            <h3>배치 덮어쓰기 확인</h3>
+            <p style="font-size:.85rem;color:var(--text-muted)">현재 슬라이드 요소 위치가 제안 레이아웃과 많이 다릅니다. 적용하면 위치·크기가 덮어써집니다. 계속할까요?</p>
+            <div class="row" style="margin-top:.75rem">
+              <button type="button" class="primary" id="lay2-ok">덮어쓰기 적용</button>
+              <button type="button" id="lay2-cancel">취소</button>
+            </div>
+          </div>`;
+        document.body.appendChild(c2);
+        $('#lay2-ok', c2).onclick = () => {
+          doApply();
+          c2.remove();
+        };
+        $('#lay2-cancel', c2).onclick = () => c2.remove();
+        c2.addEventListener('click', (e) => { if (e.target === c2) c2.remove(); });
+      } else {
+        doApply();
+      }
+    };
+    $('#lay-cancel', overlay).onclick = () => {
+      state.aiLayoutGhost = null;
+      overlay.remove();
+      renderAll();
+    };
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) {
+        state.aiLayoutGhost = null;
+        overlay.remove();
+        renderAll();
+      }
+    });
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      if (presentRoot.classList.contains('on')) return;
+      if ($('#help-overlay').classList.contains('on')) return;
+      if (state.editingTextId || e.target.closest('input,textarea,select,.modal-overlay')) return;
+      e.preventDefault();
+      if (!delSelectedElements()) {
+        if (state.selectedIds.length === 0 && activeSlide()) delSlideAction();
+      }
+    }
+  });
+
+  document.addEventListener('focusin', (e) => {
+    if (state.editingTextId && e.target.classList && !e.target.classList.contains('text-el')) commitTextEdit();
+  });
+
+  viewport.addEventListener('blur', () => commitTextEdit());
+
+  initData();
+  renderAll();
+  viewport.focus();
+})();
+  </script>
+</body>
+</html>
+
